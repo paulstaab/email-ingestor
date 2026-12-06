@@ -77,6 +77,10 @@ Use a disposable real IMAP server and pinned Stalwart container in CI for intero
 
 During implementation commit `Cargo.lock`, `rust-toolchain.toml`, container pins, and action commit pins. Required checks include `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`, protocol/container integration, and docs/configuration consistency. Dependency review can run alongside these checks. The repository contains the Rust application, locked dependencies, and unit/protocol/process tests.
 
+### Local development with mise
+
+mise provides a Linux host setup alongside the devcontainer. It reads the Rust channel, profile, and components from `rust-toolchain.toml` and pins Python and ripgrep in `mise.toml`. The host provides the C compiler, linker, and OpenSSL 3. Docker is needed for image checks. See the [local development commands](../README.md#development).
+
 ## 5. GitHub Actions and branch workflow
 
 Pinned workflow definitions now implement branch/PR checks and main publication. Execution on GitHub, branch protection, package permissions, and real-server integration remain to be validated. Repository: [paulstaab/email-ingestor](https://github.com/paulstaab/email-ingestor). Container: `ghcr.io/paulstaab/email-ingestor`.
