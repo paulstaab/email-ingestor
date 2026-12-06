@@ -8,7 +8,18 @@ After final SMTP acceptance, the ingestor immediately moves the message to a con
 
 ## Development
 
-Use the pinned Rust 1.99.0 toolchain (including rustfmt and Clippy). The devcontainer installs it automatically. Dependencies and the lockfile are pinned; update them together after checking compatibility.
+Use the pinned Rust 1.100.1 toolchain (including rustfmt and Clippy). The devcontainer installs it automatically. Dependencies and the lockfile are pinned; update them together after checking compatibility.
+
+For local development on Linux, [install mise](https://mise.jdx.dev/installing-mise.html) and have a system C compiler, linker, and OpenSSL 3 available. From the repository root, run:
+
+```sh
+mise trust
+mise install
+mise run check
+mise run smoke
+```
+
+mise reads Rust and its components from `rust-toolchain.toml` and installs the Python and ripgrep versions in `mise.toml`. Use `mise exec --` to run any individual command below with those tools. The image checks also require Docker.
 
 ```sh
 cargo fmt --check
