@@ -4,7 +4,7 @@ Status: agreed v1 scope, updated 10 October 2026; core runtime is implemented, w
 
 ## 1. Context and boundary
 
-The publicly reachable provider accepts internet email while the private server is offline. A Rust container on the private server initiates an IMAP connection to that provider and authenticated SMTP to private Stalwart. IMAP uses validated implicit TLS. SMTP defaults to validated implicit TLS and permits explicit authenticated plaintext on literal loopback only. Stalwart needs no public incoming SMTP port for this workflow.
+The publicly reachable provider accepts internet email while the private server is offline. A Rust container on the private server initiates an IMAP connection to that provider and SMTP to private Stalwart. IMAP uses validated implicit TLS. SMTP defaults to validated implicit TLS and permits explicit authenticated plaintext on literal loopback and explicit unauthenticated plaintext on `127.0.0.1`. Stalwart needs no public incoming SMTP port for this workflow.
 
 The ingestor transfers original messages. Stalwart owns storage, client access, Sieve, spam filtering, and all decisions after SMTP acceptance. Final mailbox verification is a general non-goal: accepted messages can legitimately be routed, redirected, or discarded.
 
@@ -17,7 +17,7 @@ flowchart LR
         Ingestor[Rust container]
         Stalwart[Stalwart]
         Supervisor[Host supervision and logs]
-        Ingestor -->|Authenticated SMTP over selected transport| Stalwart
+        Ingestor -->|SMTP over selected transport| Stalwart
         Ingestor -->|Exit status and structured logs| Supervisor
     end
     Ingestor -->|Outbound IMAP over implicit TLS| Provider
@@ -68,11 +68,11 @@ These modules share one executable. Start by validating environment, connecting,
 
 ### SMTP transport boundary
 
-Configuration represents SMTP security separately from the mandatory-TLS IMAP endpoint. `implicit-tls` is the default; `plaintext-loopback` validates a literal standard-library IP (IPv4 127/8 or IPv6 ::1 only), rejects any SMTP CA setting, and connects directly without DNS. Each connection/reconnect verifies the connected peer is loopback before protocol exchange. Empty/unknown modes and address/peer violations fail closed with sanitized fatal errors. Port 465 remains the default in either mode.
+Configuration represents SMTP security separately from the mandatory-TLS IMAP endpoint. `implicit-tls` is the default; `plaintext-loopback` validates a literal standard-library IP (IPv4 127/8 or IPv6 ::1 only), rejects any SMTP CA setting, and connects directly without DNS. `plaintext-loopback-no-auth` requires the literal host `127.0.0.1`, rejects all SMTP credential and CA settings, and likewise connects without DNS. Each plaintext connection verifies that the peer equals the configured address before protocol exchange. Empty/unknown modes and address/peer violations fail closed with sanitized fatal errors. Port 465 remains the default in every mode.
 
-One SMTP protocol implementation performs EHLO, requires AUTH PLAIN success before MAIL FROM, and streams over either transport. No STARTTLS, port-based selection, anonymous submission, TLS bypass, or fallback exists. Transport choice does not change deadlines, capabilities, bounded streaming, backpressure, acceptance/MOVE gates, retries, duplicate semantics, or shutdown. Startup logs identify the selected mode without credentials or payloads.
+One SMTP protocol implementation performs EHLO and streams over the selected transport. Authenticated modes require AUTH PLAIN success before MAIL FROM. The explicit no-auth mode proceeds after successful EHLO. No STARTTLS, port-based selection, TLS bypass, or fallback exists. Transport choice does not change deadlines, capabilities, bounded streaming, backpressure, acceptance/MOVE gates, retries, duplicate semantics, or shutdown. Startup logs identify the selected mode without credentials or payloads.
 
-For a shared Podman pod, loopback traffic stays within the network namespace and every pod member can reach the listener. Retain authentication, loopback binding, local-recipient restrictions, and the listener-specific external-envelope-sender exception. Plaintext mode does not protect against a compromised host. Remove home-server certificate provisioning/mounts/renewal only after a tested beta image is available with recorded revision/digest; retain staged deployment and the disposable Test-to-Test-Processed check without production folder expansion.
+For a shared Podman pod, loopback traffic stays within the network namespace and every pod member can reach the listener. Retain loopback binding, local-recipient restrictions, and the listener-specific external-envelope-sender exception. Require authentication on the authenticated listener. Bind a listener for plaintext-loopback-no-auth to 127.0.0.1 in the same network namespace. Plaintext mode does not protect against a compromised host. Remove home-server certificate provisioning/mounts/renewal only after a tested beta image is available with recorded revision/digest; retain staged deployment and the disposable Test-to-Test-Processed check without production folder expansion.
 
 ## 5. Processing and recovery
 
@@ -136,7 +136,7 @@ Recoverable attempts use fixed bounded exponential backoff with jitter. Failures
 | Streak | Increment / reset |
 | --- | --- |
 | IMAP connection | Failed recoverable TCP/TLS/authenticated setup; reset only by successful authenticated IMAP setup |
-| SMTP connection | Failed recoverable TCP/TLS/authenticated setup; reset only by successful authenticated SMTP setup |
+| SMTP connection | Failed recoverable TCP or SMTP setup, including TLS and AUTH where configured; reset only by successful SMTP setup |
 | SMTP submission | Temporary rejection, timeout, or uncertain submission after setup; reset only by final SMTP acceptance |
 | Required IMAP job | Recoverable failed fetch or move for a particular UID/stage; reset/complete only that job on success |
 

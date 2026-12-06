@@ -98,10 +98,11 @@ Run policy/configuration, deterministic protocol/fault, process, and disposable 
 
 Release gates are correct final acceptance, at-least-once recovery, exact native movement, no ingestor purge, visible fatal/fifth-failure termination, and the selected provider's conformance. The full plan remains the release contract. Existing automated checks cover a subset and do not establish provider/Stalwart conformance or completion of the soak.
 
-## 10. Authenticated loopback SMTP acceptance
+## 10. Loopback SMTP acceptance
 
 | ID | Level | Setup / action | Expected result | Requirements |
 | --- | --- | --- | --- | --- |
-| TC-50 | Unit | Omitted/explicit implicit-tls; plaintext literal 127/8 and ::1; DNS/localhost, non-loopback, unspecified, mapped IPv6; empty/unknown security and any SMTP CA setting in plaintext; missing credentials | Default TLS and port 465 preserved; invalid/conflicting settings fail before networking; no anonymous mode | FR-01, FR-09, NFR-04 |
+| TC-50 | Unit | Omitted/explicit implicit-tls; plaintext literal 127/8 and ::1; DNS/localhost, non-loopback, unspecified, mapped IPv6; empty/unknown security and any SMTP CA setting in authenticated plaintext; missing credentials in authenticated modes | Default TLS and port 465 preserved; invalid/conflicting settings fail before networking; omitting credentials never selects unauthenticated SMTP | FR-01, FR-09, NFR-04 |
 | TC-51 | Process | Authenticated plaintext loopback, IPv6 where available; advertise STARTTLS; missing/rejected AUTH; permanent final rejection; sentinel credentials and encoded AUTH | Exact original bytes; no STARTTLS; no MAIL/data before successful AUTH; only final acceptance enables MOVE; sanitized mode log and no secrets | FR-07, FR-09, FR-10, FR-17, NFR-04–06 |
 | TC-52 | Fault/container | Reuse lost acceptance, reconnect, MOVE failures, generation/restart and all fifth-failure scenarios with plaintext SMTP; run non-root read-only image with peers in same network namespace; retain TLS image smoke | Same at-least-once/retry/shutdown contract, no premature MOVE or sixth failed attempt; loopback peer check on every connection | FR-09–18, NFR-01–04 |
+| TC-53 | Config / TCP integration | Explicitly select `plaintext-loopback-no-auth` at 127.0.0.1 without SMTP credentials or CA. Try DNS names, other IPs, and conflicting credential or CA settings. | Invalid settings fail before networking. A local peer with no AUTH capability accepts EHLO, MAIL FROM, RCPT TO and DATA without an AUTH command. | FR-09, NFR-04 |
