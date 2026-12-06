@@ -29,6 +29,7 @@ impl SmtpSecurity {
 pub struct SmtpEndpoint {
     pub host: String,
     pub port: u16,
+    pub(crate) ehlo_name: String,
     pub(crate) credentials: Option<(String, String)>,
     pub security: SmtpSecurity,
 }
@@ -59,6 +60,7 @@ const KEYS: &[&str] = &[
     "IMAP_PASSWORD_FILE",
     "SMTP_SECURITY",
     "SMTP_HOST",
+    "SMTP_EHLO_NAME",
     "SMTP_PORT",
     "SMTP_CA_FILE",
     "SMTP_USERNAME",
@@ -164,7 +166,28 @@ fn endpoint(env: &HashMap<String, String>, prefix: &str, default: u16) -> Result
         tls: tls(get(env, &format!("{prefix}_CA_FILE")))?,
     })
 }
+fn valid_ehlo_name(name: &str) -> bool {
+    name.len() <= 253
+        && name.contains('.')
+        && name
+            .rsplit('.')
+            .next()
+            .is_some_and(|label| label.bytes().any(|byte| byte.is_ascii_alphabetic()))
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
+}
 fn smtp_endpoint(env: &HashMap<String, String>) -> Result<SmtpEndpoint> {
+    let ehlo_name = get(env, "SMTP_EHLO_NAME").unwrap_or("email-ingestor.invalid");
+    if !valid_ehlo_name(ehlo_name) {
+        return Err(Error::fatal("invalid INGESTOR_SMTP_EHLO_NAME hostname"));
+    }
     let mode = get(env, "SMTP_SECURITY").unwrap_or("implicit-tls");
     let security = match mode {
         "implicit-tls" => SmtpSecurity::ImplicitTls(tls(get(env, "SMTP_CA_FILE"))?),
@@ -226,6 +249,7 @@ fn smtp_endpoint(env: &HashMap<String, String>) -> Result<SmtpEndpoint> {
     Ok(SmtpEndpoint {
         host,
         port,
+        ehlo_name: ehlo_name.to_owned(),
         security,
         credentials,
     })

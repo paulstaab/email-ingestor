@@ -110,3 +110,9 @@ Release gates are correct final acceptance, at-least-once recovery, exact native
 ## 11. Local development with mise
 
 On a Linux host with the prerequisites in the README, run `mise install` and confirm that `mise exec -- rustup show active-toolchain` reports the channel from `rust-toolchain.toml`. Run `mise run check` and `mise run smoke` to exercise the existing formatting, lint, locked tests, documentation checks, and host protocol tests. The smoke task covers implicit TLS and authenticated plaintext SMTP with disposable peers.
+
+## 12. SMTP EHLO identity
+
+| ID | Level | Setup / action | Expected result | Requirements |
+| --- | --- | --- | --- | --- |
+| TC-54 | Process / protocol | Run each SMTP mode with the setting omitted and with a valid hostname distinct from the server identity. Start with empty or malformed values while monitoring both endpoints. | The peer receives the exact default or configured EHLO. TLS verification and mode-specific AUTH still apply. Invalid values fail before either endpoint receives a connection. | FR-01, FR-09, FR-14, FR-22 |

@@ -72,6 +72,8 @@ Configuration represents SMTP security separately from the mandatory-TLS IMAP en
 
 One SMTP protocol implementation performs EHLO and streams over the selected transport. Authenticated modes require AUTH PLAIN success before MAIL FROM. The explicit no-auth mode proceeds after successful EHLO. No STARTTLS, port-based selection, TLS bypass, or fallback exists. Transport choice does not change deadlines, capabilities, bounded streaming, backpressure, acceptance/MOVE gates, retries, duplicate semantics, or shutdown. Startup logs identify the selected mode without credentials or payloads.
 
+The shared SMTP setup sends the validated `INGESTOR_SMTP_EHLO_NAME` in EHLO on every connection. It uses `email-ingestor.invalid` when the setting is omitted. The configured SMTP host still determines the destination and TLS server identity, and the selected security mode controls AUTH.
+
 For a shared Podman pod, loopback traffic stays within the network namespace and every pod member can reach the listener. Retain loopback binding, local-recipient restrictions, and the listener-specific external-envelope-sender exception. Require authentication on the authenticated listener. Bind a listener for plaintext-loopback-no-auth to 127.0.0.1 in the same network namespace. Plaintext mode does not protect against a compromised host. Remove home-server certificate provisioning/mounts/renewal only after a tested beta image is available with recorded revision/digest; retain staged deployment and the disposable Test-to-Test-Processed check without production folder expansion.
 
 ## 5. Processing and recovery

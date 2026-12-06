@@ -2,6 +2,77 @@ use email_ingestor::{CHUNK, error::Kind, imap::Imap, wire::Wire};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 #[tokio::test]
+async fn invalid_smtp_ehlo_name_fails_before_networking() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    for mode in [
+        "implicit-tls",
+        "plaintext-loopback",
+        "plaintext-loopback-no-auth",
+    ] {
+        for invalid in [
+            "",
+            "localhost",
+            "127.0.0.1",
+            "a..test",
+            "-a.test",
+            "a-.test",
+            "a_b.test",
+            "a.test.",
+            " a.test",
+            "a.test ",
+            "a\tb.test",
+            "a.test\r\nAUTH PLAIN",
+            "a\x7f.test",
+            "a\u{a0}.test",
+            &format!("{}.test", "a".repeat(64)),
+            &[
+                "a".repeat(63),
+                "b".repeat(63),
+                "c".repeat(63),
+                "d".repeat(62),
+                "test".into(),
+            ]
+            .join("."),
+        ] {
+            let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_email-ingestor"));
+            command.env_clear().kill_on_drop(true).envs([
+                ("INGESTOR_IMAP_HOST", "127.0.0.1"),
+                ("INGESTOR_IMAP_PORT", &port),
+                ("INGESTOR_IMAP_USERNAME", "user"),
+                ("INGESTOR_IMAP_PASSWORD", "password"),
+                ("INGESTOR_DESTINATION_FOLDER", "Trash"),
+                ("INGESTOR_SMTP_HOST", "127.0.0.1"),
+                ("INGESTOR_SMTP_PORT", &port),
+                ("INGESTOR_SMTP_RECIPIENT", "recipient@example.test"),
+                ("INGESTOR_SMTP_SECURITY", mode),
+                ("INGESTOR_SMTP_EHLO_NAME", invalid),
+            ]);
+            if mode != "plaintext-loopback-no-auth" {
+                command.envs([
+                    ("INGESTOR_SMTP_USERNAME", "user"),
+                    ("INGESTOR_SMTP_PASSWORD", "password"),
+                ]);
+            }
+            let output = tokio::time::timeout(std::time::Duration::from_secs(5), command.output())
+                .await
+                .expect("startup validation timed out")
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1), "{mode}: {invalid:?}");
+            assert_eq!(
+                output.stderr,
+                b"configuration failed: invalid INGESTOR_SMTP_EHLO_NAME hostname\n"
+            );
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn peek_validates_uid_offset_and_completion() {
     for suffix_uid in [false, true] {
         let (client, server) = tokio::io::duplex(1024);

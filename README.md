@@ -121,6 +121,7 @@ All application options use environment variables. There is no application confi
 | `INGESTOR_IMAP_PASSWORD` | Required password/app password, or its `_FILE` alternative |
 | `INGESTOR_SMTP_SECURITY` | `implicit-tls` (default) or explicit `plaintext-loopback` or `plaintext-loopback-no-auth`; empty/unknown values rejected |
 | `INGESTOR_SMTP_HOST` | Required SMTP hostname in TLS mode; literal loopback IP for `plaintext-loopback`; exactly `127.0.0.1` for `plaintext-loopback-no-auth` |
+| `INGESTOR_SMTP_EHLO_NAME` | Optional fully qualified hostname sent in EHLO in every SMTP mode. Defaults to `email-ingestor.invalid`. |
 | `INGESTOR_SMTP_PORT` | `465` in all modes; set the plaintext listener port explicitly |
 | `INGESTOR_SMTP_CA_FILE` | Optional mounted CA PEM path for implicit TLS; otherwise public roots. Forbidden in plaintext mode, even empty |
 | `INGESTOR_SMTP_USERNAME` | Required for authenticated SMTP, or use its `_FILE` alternative |
@@ -129,6 +130,8 @@ All application options use environment variables. There is no application confi
 | `INGESTOR_DESTINATION_FOLDER` | Required exact upstream destination path, normally actual Trash; must already exist |
 | `INGESTOR_MAX_MESSAGE_BYTES` | `262144000` (250 MiB); limit counts raw RFC822 bytes including encoded attachments; larger messages stay upstream and cause failure exit |
 | `INGESTOR_LOG_LEVEL` | `info`; allowed: `error`, `warn`, `info`, `debug`, `trace` |
+
+For example, set `INGESTOR_SMTP_EHLO_NAME=ingestor.example.net`. Use a dotted ASCII hostname without a trailing dot. Empty values, whitespace, and control characters fail startup validation. The EHLO name affects only SMTP greetings. `INGESTOR_SMTP_HOST` still determines the connection destination and the TLS certificate identity, and the selected mode still controls AUTH.
 
 Credential alternatives are `INGESTOR_IMAP_USERNAME_FILE`, `INGESTOR_IMAP_PASSWORD_FILE`, `INGESTOR_SMTP_USERNAME_FILE`, and `INGESTOR_SMTP_PASSWORD_FILE`. Set exactly one direct or file form per required credential. Files contain UTF-8; remove one final newline without trimming other characters. Unknown `INGESTOR_` variables, empty required values, invalid numbers/log levels, and conflicting credential forms fail validation before connecting. Ports are 1–65535; message size is a positive integer. Secrets never belong in source control or logs.
 
