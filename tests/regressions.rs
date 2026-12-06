@@ -2,18 +2,24 @@ use email_ingestor::{config::Config, error::Kind, imap::Imap, smtp::Smtp, wire::
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 fn config() -> Config {
+    config_with_smtp(&[
+        ("SMTP_HOST", "smtp.example"),
+        ("SMTP_USERNAME", "user"),
+        ("SMTP_PASSWORD", "password"),
+    ])
+}
+
+fn config_with_smtp(smtp: &[(&str, &str)]) -> Config {
     Config::parse(
         [
             ("IMAP_HOST", "imap.example"),
             ("IMAP_USERNAME", "user"),
             ("IMAP_PASSWORD", "password"),
-            ("SMTP_HOST", "smtp.example"),
-            ("SMTP_USERNAME", "user"),
-            ("SMTP_PASSWORD", "password"),
             ("SMTP_RECIPIENT", "recipient@example.com"),
             ("DESTINATION_FOLDER", "Trash"),
         ]
         .into_iter()
+        .chain(smtp.iter().copied())
         .map(|(key, value)| (format!("INGESTOR_{key}"), value.to_owned()))
         .collect(),
     )
@@ -285,4 +291,44 @@ async fn imap_quoted_empty_eof_requires_identity_and_tagged_completion() {
             "invalid EOF response accepted: {response:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn unauthenticated_loopback_submits_without_auth() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let config = config_with_smtp(&[
+        ("SMTP_HOST", "127.0.0.1"),
+        ("SMTP_PORT", &port),
+        ("SMTP_SECURITY", "plaintext-loopback-no-auth"),
+    ]);
+    let peer = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut socket = BufReader::new(socket);
+        socket.get_mut().write_all(b"220 ready\r\n").await.unwrap();
+        for (command, reply) in [
+            ("EHLO email-ingestor.invalid", "250 peer"),
+            ("MAIL FROM:<>", "250 sender"),
+            ("RCPT TO:<recipient@example.com>", "250 recipient"),
+            ("DATA", "354 send data"),
+            ("", ""),
+            (".", "250 accepted"),
+        ] {
+            let mut line = String::new();
+            socket.read_line(&mut line).await.unwrap();
+            assert_eq!(line, format!("{command}\r\n"));
+            if !reply.is_empty() {
+                socket
+                    .get_mut()
+                    .write_all(format!("{reply}\r\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+        }
+    });
+    let mut smtp = Smtp::connect(&config).await.unwrap();
+    smtp.start("", &config.recipient, 2).await.unwrap();
+    smtp.write(b"\r\n").await.unwrap();
+    smtp.finish().await.unwrap();
+    peer.await.unwrap();
 }

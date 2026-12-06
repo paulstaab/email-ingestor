@@ -9,7 +9,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 
 pub struct Smtp {
     wire: Wire,
-    authenticated: bool,
+    ready: bool,
     eight_bit: bool,
     utf8: bool,
     size: Option<u64>,
@@ -20,7 +20,7 @@ impl Smtp {
     pub fn from_wire(wire: Wire) -> Self {
         Self {
             wire,
-            authenticated: false,
+            ready: false,
             eight_bit: false,
             utf8: false,
             size: None,
@@ -41,14 +41,18 @@ impl Smtp {
                 .map_err(|_| Error::temporary("TCP connection failed"))?;
                 Wire::tls(tcp, &endpoint.host, tls.clone(), 60).await?
             }
-            SmtpSecurity::PlaintextLoopback(ip) => {
-                if !literal_loopback(*ip) {
+            SmtpSecurity::PlaintextLoopback(_) | SmtpSecurity::PlaintextLoopbackNoAuth => {
+                let ip = match endpoint.security {
+                    SmtpSecurity::PlaintextLoopback(ip) => ip,
+                    _ => std::net::Ipv4Addr::LOCALHOST.into(),
+                };
+                if !literal_loopback(ip) {
                     return Err(Error::fatal("plaintext SMTP address is not loopback"));
                 }
                 // SocketAddr bypasses DNS on every connection, including retries.
                 let tcp = tokio::time::timeout(
                     std::time::Duration::from_secs(60),
-                    tokio::net::TcpStream::connect(std::net::SocketAddr::new(*ip, endpoint.port)),
+                    tokio::net::TcpStream::connect(std::net::SocketAddr::new(ip, endpoint.port)),
                 )
                 .await
                 .map_err(|_| Error::temporary("connection timeout"))?
@@ -56,8 +60,8 @@ impl Smtp {
                 let peer = tcp
                     .peer_addr()
                     .map_err(|_| Error::fatal("cannot validate SMTP peer"))?;
-                if !literal_loopback(peer.ip()) {
-                    return Err(Error::fatal("plaintext SMTP peer is not loopback"));
+                if peer.ip() != ip {
+                    return Err(Error::fatal("unexpected plaintext SMTP peer address"));
                 }
                 Wire::new(tcp)
             }
@@ -111,7 +115,7 @@ impl Smtp {
         self.reply(codes, 300).await
     }
     pub async fn setup(&mut self, config: &Config) -> Result<()> {
-        self.authenticated = false;
+        self.ready = false;
         self.reply(&[220], 300).await?;
         let capabilities = self.command("EHLO email-ingestor.invalid", &[250]).await?;
         let mut plain = false;
@@ -138,17 +142,24 @@ impl Smtp {
                 _ => {}
             }
         }
-        if !plain {
-            return Err(Error::fatal("SMTP AUTH PLAIN required"));
+        if !matches!(config.smtp.security, SmtpSecurity::PlaintextLoopbackNoAuth) {
+            let (username, password) = config
+                .smtp
+                .credentials
+                .as_ref()
+                .ok_or_else(|| Error::fatal("missing SMTP credentials"))?;
+            if !plain {
+                return Err(Error::fatal("SMTP AUTH PLAIN required"));
+            }
+            let mut auth = Vec::new();
+            auth.push(0);
+            auth.extend_from_slice(username.as_bytes());
+            auth.push(0);
+            auth.extend_from_slice(password.as_bytes());
+            self.command(&format!("AUTH PLAIN {}", STANDARD.encode(auth)), &[235])
+                .await?;
         }
-        let mut auth = Vec::new();
-        auth.push(0);
-        auth.extend_from_slice(config.smtp.username.as_bytes());
-        auth.push(0);
-        auth.extend_from_slice(config.smtp.password.as_bytes());
-        self.command(&format!("AUTH PLAIN {}", STANDARD.encode(auth)), &[235])
-            .await?;
-        self.authenticated = true;
+        self.ready = true;
         Ok(())
     }
     pub fn validate_headers(&self, prefix: &[u8]) -> Result<()> {
@@ -162,7 +173,7 @@ impl Smtp {
         Ok(())
     }
     pub async fn start(&mut self, sender: &str, recipient: &str, bytes: u64) -> Result<()> {
-        if !self.authenticated
+        if !self.ready
             || self.framer.is_some()
             || (!sender.is_empty() && !address(sender))
             || !address(recipient)

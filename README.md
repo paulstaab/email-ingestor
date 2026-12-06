@@ -1,6 +1,6 @@
 # Email Ingestor
 
-A small Rust service that forwards original messages from a public IMAP inbox to a private mail server such as Stalwart using authenticated SMTP. It aims for at-least-once delivery: uncertain attempts are retried, and occasional duplicates are acceptable.
+A small Rust service that forwards original messages from a public IMAP inbox to a private mail server such as Stalwart using SMTP. It aims for at-least-once delivery: uncertain attempts are retried, and occasional duplicates are acceptable.
 
 After final SMTP acceptance, the ingestor immediately moves the message to a configured upstream folder, normally the provider's Trash. Source-folder membership is the only durable processing state. No database or persistent volume is needed. Messages up to 250 MiB are streamed through bounded buffers without loading the complete message into memory. IMAP IDLE provides fast discovery when available, with polling and periodic reconciliation. Stalwart owns subsequent Sieve/spam processing; final mailbox verification is outside this project.
 
@@ -44,7 +44,7 @@ CI checks branches and PRs without publishing. Main checks gate a separate job t
 
 ## Deployment
 
-Run one instance per upstream account on the private server. V1 targets one provider validated before deployment; that provider must support native IMAP MOVE and password/app-password authentication. IMAP always uses validated implicit TLS, normally port 993. SMTP defaults to validated implicit TLS on port 465; authenticated plaintext SMTP requires explicit loopback opt-in. Configure a private authenticated Stalwart listener that accepts the configured recipient and forwarded envelope senders, with its message-size limit at least as large as the ingestor limit.
+Run one instance per upstream account on the private server. V1 targets one provider validated before deployment; that provider must support native IMAP MOVE and password/app-password authentication. IMAP always uses validated implicit TLS, normally port 993. SMTP defaults to validated implicit TLS on port 465. Plaintext SMTP requires explicit loopback opt-in. Configure a private authenticated Stalwart listener that accepts the configured recipient and forwarded envelope senders, with its message-size limit at least as large as the ingestor limit.
 
 1. Find the provider's actual Trash folder path, or choose another existing writable folder. The destination must differ from the source. The ingestor does not discover or create folders; the provider's policy controls destination retention.
 2. Create a private environment file outside the repository, for example `/etc/email-ingestor.env`:
@@ -94,6 +94,19 @@ Bind the Stalwart listener to pod loopback and explicitly advertise/accept AUTH 
 
 After a tested beta image is published, record its revision and digest before removing ingestion certificate generation, SMTP certificate/CA mounts, the SMTP CA variable, and renewal instructions from the home-server integration. Retain the staged dry-run/deployment process and verify one disposable mailbox.org `Test` message reaches Stalwart and moves to `Test-Processed`. Do not enable production folders as part of this change.
 
+### Loopback SMTP without authentication
+
+For a listener that accepts unauthenticated local submissions, set:
+
+```dotenv
+INGESTOR_SMTP_SECURITY=plaintext-loopback-no-auth
+INGESTOR_SMTP_HOST=127.0.0.1
+INGESTOR_SMTP_PORT=25
+```
+
+Set the port to match the listener. Omit all SMTP username, password, credential-file and CA settings. The ingestor connects directly to `127.0.0.1`, checks that peer address on every connection and sends EHLO before MAIL FROM without issuing AUTH. Bind the listener to `127.0.0.1` in the same network namespace, and restrict it to the intended local recipients. Every process in that namespace can reach the listener.
+
+
 ## Configuration
 
 All application options use environment variables. There is no application configuration file or CLI override; Docker's `--env-file` injects environment values. Existing source mail is processed on startup regardless of read status or custom flags.
@@ -106,24 +119,24 @@ All application options use environment variables. There is no application confi
 | `INGESTOR_IMAP_MAILBOX` | `INBOX`; source folder |
 | `INGESTOR_IMAP_USERNAME` | Required upstream username, or its `_FILE` alternative |
 | `INGESTOR_IMAP_PASSWORD` | Required password/app password, or its `_FILE` alternative |
-| `INGESTOR_SMTP_SECURITY` | `implicit-tls` (default) or explicit `plaintext-loopback`; empty/unknown values rejected |
-| `INGESTOR_SMTP_HOST` | Required SMTP hostname in TLS mode; literal loopback IP in plaintext mode |
-| `INGESTOR_SMTP_PORT` | `465` in both modes; set the plaintext listener port explicitly |
+| `INGESTOR_SMTP_SECURITY` | `implicit-tls` (default) or explicit `plaintext-loopback` or `plaintext-loopback-no-auth`; empty/unknown values rejected |
+| `INGESTOR_SMTP_HOST` | Required SMTP hostname in TLS mode; literal loopback IP for `plaintext-loopback`; exactly `127.0.0.1` for `plaintext-loopback-no-auth` |
+| `INGESTOR_SMTP_PORT` | `465` in all modes; set the plaintext listener port explicitly |
 | `INGESTOR_SMTP_CA_FILE` | Optional mounted CA PEM path for implicit TLS; otherwise public roots. Forbidden in plaintext mode, even empty |
-| `INGESTOR_SMTP_USERNAME` | Required SMTP username, or its `_FILE` alternative |
-| `INGESTOR_SMTP_PASSWORD` | Required SMTP password, or its `_FILE` alternative |
+| `INGESTOR_SMTP_USERNAME` | Required for authenticated SMTP, or use its `_FILE` alternative |
+| `INGESTOR_SMTP_PASSWORD` | Required for authenticated SMTP, or use its `_FILE` alternative |
 | `INGESTOR_SMTP_RECIPIENT` | Required single local envelope recipient |
 | `INGESTOR_DESTINATION_FOLDER` | Required exact upstream destination path, normally actual Trash; must already exist |
 | `INGESTOR_MAX_MESSAGE_BYTES` | `262144000` (250 MiB); limit counts raw RFC822 bytes including encoded attachments; larger messages stay upstream and cause failure exit |
 | `INGESTOR_LOG_LEVEL` | `info`; allowed: `error`, `warn`, `info`, `debug`, `trace` |
 
-Credential alternatives are `INGESTOR_IMAP_USERNAME_FILE`, `INGESTOR_IMAP_PASSWORD_FILE`, `INGESTOR_SMTP_USERNAME_FILE`, and `INGESTOR_SMTP_PASSWORD_FILE`. Set exactly one direct or file form per credential. Files contain UTF-8; remove one final newline without trimming other characters. Unknown `INGESTOR_` variables, empty required values, invalid numbers/log levels, and conflicting credential forms fail validation before connecting. Ports are 1–65535; message size is a positive integer. Secrets never belong in source control or logs.
+Credential alternatives are `INGESTOR_IMAP_USERNAME_FILE`, `INGESTOR_IMAP_PASSWORD_FILE`, `INGESTOR_SMTP_USERNAME_FILE`, and `INGESTOR_SMTP_PASSWORD_FILE`. Set exactly one direct or file form per required credential. Files contain UTF-8; remove one final newline without trimming other characters. Unknown `INGESTOR_` variables, empty required values, invalid numbers/log levels, and conflicting credential forms fail validation before connecting. Ports are 1–65535; message size is a positive integer. Secrets never belong in source control or logs.
 
 Streaming buffers, IDLE negotiation, timing, retry delays, queue bounds, and single-message concurrency are fixed implementation defaults, described in the [technology stack](design/tech-stack.md#3-fixed-operational-defaults).
 
 ## Failure behavior
 
-Unrecoverable errors exit `1` immediately. Recoverable errors back off and exit `1` on the fifth consecutive failed attempt in the affected stream; there is no sixth attempt. Connection streaks are separate for IMAP and SMTP. Only authenticated connection setup resets its connection streak; only final SMTP acceptance resets the SMTP submission streak. Required IMAP fetch/move jobs have their own per-message/stage streaks. Unrelated successes cannot hide repeated failures. Normal shutdown exits `0`.
+Unrecoverable errors exit `1` immediately. Recoverable errors back off and exit `1` on the fifth consecutive failed attempt in the affected stream; there is no sixth attempt. Connection streaks are separate for IMAP and SMTP. Only successful connection setup resets its connection streak; only final SMTP acceptance resets the SMTP submission streak. Required IMAP fetch/move jobs have their own per-message/stage streaks. Unrelated successes cannot hide repeated failures. Normal shutdown exits `0`.
 
 Invalid configuration/credentials/TLS trust, unavailable required folders or MOVE capability, permanent SMTP rejection, oversize/unsupported content, and observed disappearance of unaccepted source mail are fatal. The ingestor never moves unaccepted mail or hard-deletes anything. If a move fails after known acceptance, it retries the move in the running process; after a restart, source mail can be delivered again.
 

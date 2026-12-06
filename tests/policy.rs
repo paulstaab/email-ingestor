@@ -215,3 +215,41 @@ fn smtp_security_contract() {
     env.insert("INGESTOR_SMTP_SECURITY".into(), "implicit-tls".into());
     assert!(Config::parse(env).is_ok());
 }
+
+#[test]
+fn unauthenticated_smtp_requires_exact_loopback_and_no_secrets() {
+    let mut env = values();
+    env.insert(
+        "INGESTOR_SMTP_SECURITY".into(),
+        "plaintext-loopback-no-auth".into(),
+    );
+    env.insert("INGESTOR_SMTP_HOST".into(), "127.0.0.1".into());
+    env.remove("INGESTOR_SMTP_USERNAME");
+    env.remove("INGESTOR_SMTP_PASSWORD");
+    assert_eq!(
+        Config::parse(env.clone()).unwrap().smtp.security.name(),
+        "plaintext-loopback-no-auth"
+    );
+    for host in [
+        "localhost",
+        "127.0.0.2",
+        "::1",
+        "::ffff:127.0.0.1",
+        "192.168.1.1",
+    ] {
+        let mut invalid = env.clone();
+        invalid.insert("INGESTOR_SMTP_HOST".into(), host.into());
+        assert!(Config::parse(invalid).is_err(), "{host}");
+    }
+    for key in [
+        "SMTP_USERNAME",
+        "SMTP_PASSWORD",
+        "SMTP_USERNAME_FILE",
+        "SMTP_PASSWORD_FILE",
+        "SMTP_CA_FILE",
+    ] {
+        let mut invalid = env.clone();
+        invalid.insert(format!("INGESTOR_{key}"), String::new());
+        assert!(Config::parse(invalid).is_err(), "{key}");
+    }
+}
