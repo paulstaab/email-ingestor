@@ -21,11 +21,14 @@ import time
 
 RAW = b"Return-Path: <sender@example.test>\r\nSubject: private-fixture\r\n\r\n.leading\r\nlast\r\n"
 PATTERN = b".generated body\r\n"
+EHLO_NAME = "ingestor.example.net"
 
 
 class Scenario:
-    def __init__(self, mode, size=None):
+    def __init__(self, mode, size, ehlo_name, no_auth):
         self.mode = mode
+        self.ehlo_name = ehlo_name
+        self.no_auth = no_auth
         self.size = size or len(RAW)
         self.source = {1, 2} if mode == "duplicate_content" else {1}
         self.commands = []
@@ -158,18 +161,21 @@ class Scenario:
 
     def smtp(self, conn):
         with conn.makefile("rb", buffering=65536) as io:
-            authenticated = False
+            ready = False
             conn.sendall(b"220 disposable SMTP\r\n")
             while not self.stop.is_set():
                 line = io.readline(4096)
                 if not line:
                     return
                 if line.startswith(b"EHLO "):
-                    if self.mode == "missing_auth":
+                    assert line == f"EHLO {self.ehlo_name}\r\n".encode(), line
+                    ready = self.no_auth
+                    if self.no_auth or self.mode == "missing_auth":
                         conn.sendall(b"250-peer\r\n250 STARTTLS\r\n")
                     else:
                         conn.sendall(b"250-peer\r\n250-8BITMIME\r\n250-SMTPUTF8\r\n250-STARTTLS\r\n250 AUTH PLAIN\r\n")
                 elif line.startswith(b"AUTH PLAIN "):
+                    assert not self.no_auth, "unexpected AUTH in no-auth mode"
                     self.smtp_setups += 1
                     if self.mode == "rejected_auth":
                         conn.sendall(b"535 rejected " + line[len(b"AUTH PLAIN "):])
@@ -178,9 +184,9 @@ class Scenario:
                         conn.sendall(b"454 temporary authentication failure\r\n")
                         return
                     conn.sendall(b"235 authenticated\r\n")
-                    authenticated = True
+                    ready = True
                 elif line.startswith(b"MAIL FROM:"):
-                    assert authenticated, "MAIL before successful AUTH"
+                    assert ready, "MAIL before SMTP setup"
                     expected = b"MAIL FROM:<>" if self.mode == "large" else b"MAIL FROM:<sender@example.test>"
                     assert line.startswith(expected), "incorrect reverse path"
                     conn.sendall(b"250 sender\r\n")
@@ -190,7 +196,7 @@ class Scenario:
                         return
                     conn.sendall(b"250 recipient\r\n")
                 elif line == b"DATA\r\n":
-                    assert authenticated, "DATA before successful AUTH"
+                    assert ready, "DATA before SMTP setup"
                     conn.sendall(b"354 stream\r\n")
                     digest = hashlib.sha256()
                     count = 0
@@ -259,7 +265,7 @@ class Scenario:
         return port
 
 
-def exercise(args, directory, tls, mode):
+def exercise(args, directory, tls, mode, *, ehlo_name=None, no_auth=False):
     size = None
     if mode == "large":
         # Exact 250 MiB, with complete final CRLF and a short final line.
@@ -269,9 +275,9 @@ def exercise(args, directory, tls, mode):
         global PATTERN
         PATTERN = b"." + b"g" * 14 + b"\r\n"
         assert (size - prefix - 2) % len(PATTERN) not in {15, 16}
-    scenario = Scenario(mode, size)
+    scenario = Scenario(mode, size, ehlo_name or "email-ingestor.invalid", no_auth)
     imap_port = scenario.listen(tls, scenario.imap)
-    smtp_port = scenario.listen(None if args.plaintext else tls, scenario.smtp, args.smtp_host)
+    smtp_port = scenario.listen(None if args.plaintext or no_auth else tls, scenario.smtp, args.smtp_host)
     env = {k: v for k, v in os.environ.items() if not k.startswith("INGESTOR_")}
     values = {
         "IMAP_HOST": "localhost", "IMAP_PORT": str(imap_port), "IMAP_CA_FILE": str(directory / "ca.pem"),
@@ -280,14 +286,20 @@ def exercise(args, directory, tls, mode):
         "SMTP_USERNAME": "private-user-fixture", "SMTP_PASSWORD": "private-password-fixture",
         "SMTP_RECIPIENT": "recipient@example.test", "DESTINATION_FOLDER": "Actual Trash",
     }
-    if args.plaintext:
+    if args.plaintext or no_auth:
         values.pop("SMTP_CA_FILE")
         values["SMTP_HOST"] = args.smtp_host
         values["SMTP_SECURITY"] = "plaintext-loopback"
     else:
         values["SMTP_SECURITY"] = "implicit-tls"
-    if not args.plaintext and mode == "normal":
+    if no_auth:
+        values["SMTP_SECURITY"] = "plaintext-loopback-no-auth"
+        values.pop("SMTP_USERNAME")
+        values.pop("SMTP_PASSWORD")
+    elif not args.plaintext and mode == "normal":
         values.pop("SMTP_SECURITY")  # Exercise the implicit-TLS default on a real connection.
+    if ehlo_name is not None:
+        values["SMTP_EHLO_NAME"] = ehlo_name
     if mode == "smtp_invalid_tls":
         values["SMTP_HOST"] = "127.0.0.1"
     if mode == "untrusted_smtp":
@@ -370,7 +382,8 @@ def exercise(args, directory, tls, mode):
                     assert scenario.move_attempts == 1
             if mode == "large":
                 assert peak_kib < 512 * 1024, f"RSS exceeded container target: {peak_kib} KiB"
-            print(f"PASS {mode}" + (f" (peak RSS {peak_kib} KiB)" if not args.image else ""), flush=True)
+            identity = "configured EHLO" if ehlo_name is not None else "default EHLO"
+            print(f"PASS {mode} ({selected_security}, {identity})" + (f" (peak RSS {peak_kib} KiB)" if not args.image else ""), flush=True)
         finally:
             if process.poll() is None:
                 process.kill()
@@ -410,6 +423,10 @@ def main():
             modes.append("large")
         for mode in modes:
             exercise(args, directory, tls, mode)
+        exercise(args, directory, tls, "normal", ehlo_name=EHLO_NAME)
+        if not args.plaintext and args.smtp_host == "127.0.0.1":
+            exercise(args, directory, tls, "normal", no_auth=True)
+            exercise(args, directory, tls, "normal", no_auth=True, ehlo_name=EHLO_NAME)
         if args.thresholds:
             modes = ["five_imap_setup", "five_smtp_setup", "five_submissions", "five_fetch", "five_move"]
             with concurrent.futures.ThreadPoolExecutor(max_workers=len(modes)) as pool:

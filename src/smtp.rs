@@ -117,7 +117,9 @@ impl Smtp {
     pub async fn setup(&mut self, config: &Config) -> Result<()> {
         self.ready = false;
         self.reply(&[220], 300).await?;
-        let capabilities = self.command("EHLO email-ingestor.invalid", &[250]).await?;
+        let capabilities = self
+            .command(&format!("EHLO {}", config.smtp.ehlo_name), &[250])
+            .await?;
         let mut plain = false;
         for line in capabilities.iter().skip(1) {
             let mut words = line.split_ascii_whitespace();

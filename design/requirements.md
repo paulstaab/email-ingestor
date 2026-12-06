@@ -27,6 +27,7 @@ Status: agreed v1 scope; core implementation and automated tests exist. Outstand
 | FR-19 | Support one active instance per upstream account with stop-before-start replacement. Returning processed messages to the source triggers submission; changing recipient applies to all source mail remaining at restart. |
 | FR-20 | Plan branch-push and PR CI with formatting, Clippy, locked tests, protocol/container checks, docs/config checks, and image build/smoke. Branch/PR jobs are read-only and never publish or receive production credentials. |
 | FR-21 | Plan automatic GHCR publication after merge/main checks succeed. A single main-only job builds, smoke-tests, and publishes that same merged-SHA image directly, with only current-main `:beta`, digest, and OCI metadata; `:latest` is deferred until after testing and SHA image tags are not used; no artifact transfer or automatic host deployment. |
+| FR-22 | Accept an optional `INGESTOR_SMTP_EHLO_NAME` in every SMTP mode. Validate it as a fully qualified SMTP hostname before networking. Use it only for EHLO and default to `email-ingestor.invalid` when omitted. |
 
 ## 2. Non-functional requirements
 
