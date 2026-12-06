@@ -15,20 +15,21 @@ pub struct Endpoint {
 pub enum SmtpSecurity {
     ImplicitTls(Arc<ClientConfig>),
     PlaintextLoopback(IpAddr),
+    PlaintextLoopbackNoAuth,
 }
 impl SmtpSecurity {
     pub fn name(&self) -> &'static str {
         match self {
             Self::ImplicitTls(_) => "implicit-tls",
             Self::PlaintextLoopback(_) => "plaintext-loopback",
+            Self::PlaintextLoopbackNoAuth => "plaintext-loopback-no-auth",
         }
     }
 }
 pub struct SmtpEndpoint {
     pub host: String,
     pub port: u16,
-    pub username: String,
-    pub password: String,
+    pub(crate) credentials: Option<(String, String)>,
     pub security: SmtpSecurity,
 }
 /// Deliberately excludes IPv4-mapped IPv6, including mapped loopback.
@@ -167,7 +168,7 @@ fn smtp_endpoint(env: &HashMap<String, String>) -> Result<SmtpEndpoint> {
     let mode = get(env, "SMTP_SECURITY").unwrap_or("implicit-tls");
     let security = match mode {
         "implicit-tls" => SmtpSecurity::ImplicitTls(tls(get(env, "SMTP_CA_FILE"))?),
-        "plaintext-loopback" => {
+        "plaintext-loopback" | "plaintext-loopback-no-auth" => {
             if get(env, "SMTP_CA_FILE").is_some() {
                 return Err(Error::fatal(
                     "plaintext SMTP conflicts with CA file setting",
@@ -179,7 +180,14 @@ fn smtp_endpoint(env: &HashMap<String, String>) -> Result<SmtpEndpoint> {
             if !literal_loopback(ip) {
                 return Err(Error::fatal("plaintext SMTP requires literal loopback IP"));
             }
-            SmtpSecurity::PlaintextLoopback(ip)
+            if mode == "plaintext-loopback-no-auth" {
+                if ip != IpAddr::V4(std::net::Ipv4Addr::LOCALHOST) {
+                    return Err(Error::fatal("unauthenticated SMTP requires 127.0.0.1"));
+                }
+                SmtpSecurity::PlaintextLoopbackNoAuth
+            } else {
+                SmtpSecurity::PlaintextLoopback(ip)
+            }
         }
         _ => return Err(Error::fatal("invalid SMTP security mode")),
     };
@@ -195,12 +203,31 @@ fn smtp_endpoint(env: &HashMap<String, String>) -> Result<SmtpEndpoint> {
         .ok()
         .filter(|p| *p != 0)
         .ok_or_else(|| Error::fatal("invalid port"))?;
+    let credentials = if matches!(security, SmtpSecurity::PlaintextLoopbackNoAuth) {
+        for key in [
+            "SMTP_USERNAME",
+            "SMTP_USERNAME_FILE",
+            "SMTP_PASSWORD",
+            "SMTP_PASSWORD_FILE",
+        ] {
+            if get(env, key).is_some() {
+                return Err(Error::fatal(
+                    "unauthenticated SMTP conflicts with credential settings",
+                ));
+            }
+        }
+        None
+    } else {
+        Some((
+            credential(env, "SMTP_USERNAME")?,
+            credential(env, "SMTP_PASSWORD")?,
+        ))
+    };
     Ok(SmtpEndpoint {
         host,
         port,
         security,
-        username: credential(env, "SMTP_USERNAME")?,
-        password: credential(env, "SMTP_PASSWORD")?,
+        credentials,
     })
 }
 impl Config {
