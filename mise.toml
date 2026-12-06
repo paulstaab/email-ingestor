@@ -1,0 +1,23 @@
+[settings]
+idiomatic_version_file_enable_tools = ["rust"]
+
+[tools]
+python = "3.12.14"
+ripgrep = "15.2.0"
+
+[tasks.check]
+description = "Check formatting, lint, locked tests, and documentation"
+run = [
+  "cargo fmt --check",
+  "cargo clippy --locked --all-targets -- -D warnings",
+  "cargo test --locked",
+  "python3 scripts/check_docs.py",
+]
+
+[tasks.smoke]
+description = "Build the release binary and run TLS and loopback SMTP smoke tests"
+run = [
+  "cargo build --locked --release",
+  "python3 scripts/protocol_smoke.py --binary target/release/email-ingestor --large --thresholds",
+  "python3 scripts/protocol_smoke.py --binary target/release/email-ingestor --plaintext --large --thresholds",
+]
