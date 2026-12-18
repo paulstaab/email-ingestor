@@ -139,8 +139,12 @@ fn tls(path: Option<&str>) -> Result<Arc<ClientConfig>> {
     } else {
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     }
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
     Ok(Arc::new(
-        ClientConfig::builder()
+        ClientConfig::builder_with_provider(provider.into())
+            .with_safe_default_protocol_versions()
+            .map_err(|_| Error::fatal("unsupported TLS protocol versions"))?
             .with_root_certificates(roots)
             .with_no_client_auth(),
     ))
