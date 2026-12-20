@@ -20,9 +20,6 @@ for dependency in manifest["dependencies"].values():
     assert version.startswith("="), "implementation dependencies must be pinned"
 for file in ["Dockerfile", ".github/workflows/ci.yml", ".devcontainer/devcontainer.json"]:
     assert toolchain in (root / file).read_text(), f"toolchain mismatch: {file}"
-for line in (root / "Dockerfile").read_text().splitlines():
-    if line.startswith("FROM "):
-        assert re.search(r"@sha256:[a-f0-9]{64}", line), "container base must be immutable"
 for file in (root / ".github/workflows").glob("*.yml"):
     text = file.read_text()
     for action in re.findall(r"uses: ([^\s]+)", text):

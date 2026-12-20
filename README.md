@@ -66,11 +66,11 @@ Run one instance per upstream account on the private server. V1 targets one prov
 
    ```sh
    chmod 600 /etc/email-ingestor.env
-   docker pull ghcr.io/paulstaab/email-ingestor:beta
+   docker pull ghcr.io/paulstaab/email-ingestor:latest
    docker run -d --name email-ingestor --restart no \
      --network mail --read-only --cap-drop ALL --memory 512m \
      --env-file /etc/email-ingestor.env \
-     ghcr.io/paulstaab/email-ingestor:beta
+     ghcr.io/paulstaab/email-ingestor:latest
    ```
 
 The container runs as non-root and exposes no ports. Optional secret/CA file variables require read-only mounts at their container paths. Use an image digest to pin a specific build; private GHCR packages require login. To update configuration or the image, stop/remove the old container before starting its replacement.
@@ -92,7 +92,7 @@ Keep the IMAP credentials and folder settings from the main example. Omit the SM
 
 Bind the Stalwart listener to pod loopback and explicitly advertise/accept AUTH on that plaintext listener. Loopback traffic stays within the network namespace; every pod member can reach the listener, so retain SMTP credentials. This mode does not protect against a compromised host. Preserve local-recipient restrictions and the listener-specific external-envelope-sender exception.
 
-After a tested beta image is published, record its revision and digest before removing ingestion certificate generation, SMTP certificate/CA mounts, the SMTP CA variable, and renewal instructions from the home-server integration. Retain the staged dry-run/deployment process and verify one disposable mailbox.org `Test` message reaches Stalwart and moves to `Test-Processed`. Do not enable production folders as part of this change.
+After a tested latest image is published, record its revision and digest before removing ingestion certificate generation, SMTP certificate/CA mounts, the SMTP CA variable, and renewal instructions from the home-server integration. Retain the staged dry-run/deployment process and verify one disposable mailbox.org `Test` message reaches Stalwart and moves to `Test-Processed`. Do not enable production folders as part of this change.
 
 ### Loopback SMTP without authentication
 
@@ -149,6 +149,6 @@ Monitor exit status and structured logs. The example leaves failures stopped and
 
 Use short-lived branches and reviewed PRs into protected `main`. Planned CI checks Rust formatting, Clippy, locked tests, protocol/container integration, and documentation/configuration consistency. Branch/PR image builds are smoke-tested without publishing.
 
-After a successful merge and main validation, one main-only job builds, smoke-tests, and publishes that same image directly to [GitHub Container Registry](https://github.com/paulstaab/email-ingestor/pkgs/container/email-ingestor). During testing, only `:beta` is published, with a recorded digest and OCI revision; `:latest` will be enabled after testing; host deployment remains operator-managed. Workflow definitions are present; validation on GitHub and the release gates remain outstanding; see the [workflow design](design/tech-stack.md#5-github-actions-and-branch-workflow).
+After a successful merge and main validation, one main-only job builds, smoke-tests, and publishes that same image as `:latest` directly to [GitHub Container Registry](https://github.com/paulstaab/email-ingestor/pkgs/container/email-ingestor), with a recorded digest and OCI revision. A weekly schedule rebuilds `main` and refreshes `:latest` even when no merge occurs. Pull-request CI builds and smoke-tests the image only when `Dockerfile` changes; branch and PR jobs never publish. Host deployment remains operator-managed. Workflow definitions are present; validation on GitHub and the release gates remain outstanding; see the [workflow design](design/tech-stack.md#5-github-actions-and-branch-workflow).
 
 See [architecture](design/architecture.md), [requirements](design/requirements.md), [acceptance test plan](design/test-cases.md), and [technology stack](design/tech-stack.md).
