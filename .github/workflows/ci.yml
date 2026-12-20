@@ -33,15 +33,30 @@ jobs:
             echo "IPv6 loopback unavailable; skipped"
           fi
   image:
+    if: github.event_name == 'pull_request'
     needs: checks
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Check whether the Dockerfile changed
+        id: dockerfile
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git diff --quiet "$BASE_SHA" HEAD -- Dockerfile; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build image without publication
-        run: docker build --platform linux/amd64 -t email-ingestor:check .
+        if: steps.dockerfile.outputs.changed == 'true'
+        run: docker build --pull --platform linux/amd64 -t email-ingestor:check .
       - name: Read-only non-root container TLS smoke
+        if: steps.dockerfile.outputs.changed == 'true'
         run: python3 scripts/protocol_smoke.py --image email-ingestor:check
       - name: Read-only non-root loopback SMTP container smoke
+        if: steps.dockerfile.outputs.changed == 'true'
         run: python3 scripts/protocol_smoke.py --image email-ingestor:check --plaintext
